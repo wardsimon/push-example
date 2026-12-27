@@ -1,0 +1,1 @@
+{"name":"push-studio-demo","private":true,"type":"module","scripts":{"build":"node scripts/build-site.mjs","test":"node --test --experimental-transform-types tests/*.test.ts","keys":"node scripts/keys.mjs"},"engines":{"node":">=24"}}

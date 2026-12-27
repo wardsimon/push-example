@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.openai/
+.wrangler/
+*.log
+__pycache__/
