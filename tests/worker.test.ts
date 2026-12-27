@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {base64url} from "../src/transport.ts";
 import {configure} from "../src/configuration.ts";
 import {createStatelessApi,IsolateRateLimit} from "../src/stateless.ts";
-import {createWorker,trustedSiteOwner} from "../worker/index.ts";
+import {assetCsp,createWorker,trustedSiteOwner} from "../worker/index.ts";
 async function fixture(){
  const pair=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
  const key=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
@@ -46,4 +46,12 @@ test("isolate rate claim is synchronous, bounded and prevents same-isolate concu
 test("concurrent attempts can claim only once per isolate",async()=>{const {config,subscription}=await fixture();let calls=0;const api=createStatelessApi({config,owner:"user-a",limiter:new IsolateRateLimit(),fetcher:async()=>{calls++;return new Response(null,{status:201})}});
  const {proof,deviceId}=await (await api(request("/api/enroll",{subscription}))).json();
  const results=await Promise.all(Array.from({length:6},()=>api(request("/api/test",{proof,deviceId}))));assert.equal(results.filter(x=>x.status===200).length,1);assert.equal(results.filter(x=>x.status===429).length,5);assert.equal(calls,1);
+});
+
+test("HTML security policy uses a fresh strong nonce, never unsafe-inline",()=>{
+ const a=assetCsp(true),b=assetCsp(true),n=a.match(/'nonce-([A-Za-z0-9+/]{32})'/);
+ assert.ok(n);assert.notEqual(a,b);assert.equal(atob(n[1]).length,24);
+ assert.ok(a.includes("script-src 'self'"));assert.ok(a.includes("object-src 'none'"));
+ assert.ok(a.includes("connect-src 'self'"));assert.ok(!a.includes("unsafe-inline"));assert.ok(!a.includes("unsafe-eval"));
+ assert.ok(!assetCsp(false).includes("nonce-"));
 });
