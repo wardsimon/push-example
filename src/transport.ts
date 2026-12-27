@@ -143,7 +143,7 @@ export async function sendGenericPush(args:{
   let response:Response;
   try{response=await args.fetcher(new Request(endpoint.href,{method:"POST",redirect:"manual",signal,
     headers:{Authorization:authorization,"Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream",
-      TTL:String(TTL),Urgency:"low",Topic:TOPIC},body:payload}));}
+      TTL:String(TTL),Urgency:"normal",Topic:TOPIC},body:payload}));}
   catch{return {status:"unknown"};}
   // Never surface response bodies, push service receipt URLs or provider errors.
   void response.body?.cancel().catch(()=>{});

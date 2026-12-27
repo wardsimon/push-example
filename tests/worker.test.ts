@@ -28,7 +28,7 @@ test("owner enrollment seals endpoint and send accepts only the fixed encrypted 
  assert.equal((await w.fetch(request("/api/test",{...body,message:"arbitrary"}),env)).status,400);
  assert.equal((await w.fetch(request("/api/test",body,"user-a","owner@example.test",origin,"https://other.example.test"),env)).status,403);
  assert.equal(calls.length,0);
- const result=await w.fetch(request("/api/test",body),env);assert.equal(result.status,200);assert.equal((await result.json()).result,"accepted");assert.equal(calls.length,1);assert.equal(calls[0].url,subscription.endpoint);assert.equal(calls[0].redirect,"manual");assert.equal(calls[0].headers.get("Content-Encoding"),"aes128gcm");
+ const result=await w.fetch(request("/api/test",body),env);assert.equal(result.status,200);assert.equal((await result.json()).result,"accepted");assert.equal(calls.length,1);assert.equal(calls[0].url,subscription.endpoint);assert.equal(calls[0].redirect,"manual");assert.equal(calls[0].headers.get("Content-Encoding"),"aes128gcm");assert.equal(calls[0].headers.get("Urgency"),"normal");
  assert.equal((await w.fetch(request("/api/test",body),env)).status,429);assert.equal(calls.length,1);
 });
 test("proof expiry and tampering, invalid endpoints, and disabled config fail closed",async()=>{const {config,subscription}=await fixture();let now=Date.now(),calls=0;const api=createStatelessApi({config,owner:"user-a",limiter:new IsolateRateLimit(),now:()=>now,fetcher:async()=>{calls++;return new Response(null,{status:201})}});

@@ -1,6 +1,12 @@
 import {decodePublicKey,matchingApplicationKey,serializeBrowserSubscription} from "./push-browser.js";
 const $=id=>document.getElementById(id);
 let status=null,registration=null,busy=false,enrollment=null,workerIssue=false;
+const receiptStates={received:'Push arrived at the browser.', 'display-requested':'Push arrived; notification display request succeeded.', 'display-failed':'Push arrived, but the notification display request failed.', 'invalid-payload':'Push arrived, but its payload was not valid for this demo.'};
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',event=>{
+ const data=event.data;
+ if(event.source!==registration?.active||data?.type!=='push-studio-receipt'||!Object.hasOwn(receiptStates,data.state)||!Number.isFinite(data.at))return;
+ $('receipt').textContent=receiptStates[data.state]+' · '+new Date(data.at).toLocaleTimeString();
+});
 const supported=()=>isSecureContext&&"serviceWorker" in navigator&&"Notification" in window&&"PushManager" in window;
 const notify=message=>{$('feedback').textContent=message};
 async function api(path,data){
@@ -31,17 +37,17 @@ async function paint(){
  $('unsubscribe').disabled=busy||(!enrollment&&!hasSubscription);
  $('send').disabled=busy||!local||!status?.configured||status.nextTestAt>Date.now();
  $('send').textContent=status?.nextTestAt>Date.now()?'Test available after '+new Date(status.nextTestAt).toLocaleTimeString():'Send test notification';
- $('simulate').disabled=busy;$('refresh').disabled=busy;
+ $('local-test').disabled=busy||!registration?.active||!status?.authorized||permission!=='granted';$('simulate').disabled=busy;$('refresh').disabled=busy;
 }
 async function load(){
  const oldKey=status?.publicKey;
  status=await api("status");
  if(!status.authorized||!status.configured||oldKey&&oldKey!==status.publicKey)enrollment=null;
  if(supported()&&!registration){
-  try{await navigator.serviceWorker.register('/sw.js',{scope:'/'});registration=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Service worker did not activate.')),5000))]);workerIssue=false;}catch{workerIssue=true;}
+  try{await navigator.serviceWorker.register('/sw.js',{scope:'/',updateViaCache:'none'});registration=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Service worker did not activate.')),5000))]);workerIssue=false;}catch{workerIssue=true;}
  }
 }
-async function run(fn){if(busy)return;busy=true;for(const id of ['refresh','subscribe','unsubscribe','send','simulate'])$(id).disabled=true;notify('');try{await fn();}catch(e){notify(e.message||'Could not complete this action.');}finally{busy=false;await paint();}}
+async function run(fn){if(busy)return;busy=true;for(const id of ['refresh','subscribe','unsubscribe','send','local-test','simulate'])$(id).disabled=true;notify('');try{await fn();}catch(e){notify(e.message||'Could not complete this action.');}finally{busy=false;await paint();}}
 $('refresh').onclick=()=>run(load);
 $('subscribe').onclick=()=>run(async()=>{
  if(await Notification.requestPermission()!=='granted')throw Error('Notifications were not allowed.');
@@ -62,6 +68,14 @@ $('send').onclick=()=>run(async()=>{
  const messages={accepted:'Push provider accepted the test. Check your device; OS visibility is not verified.',expired:'Provider says subscription expired. Remove enrollment and connect again.',rejected:'Push provider rejected the test.',unknown:'Delivery outcome unknown. No automatic retry.',provider_limited:'Push provider rate-limited the test.',cancelled:'Test cancelled.'};
  $('latest').textContent=(messages[result.result]??'Unknown result.')+' · '+new Date().toLocaleTimeString();notify('Remote Web Push test finished.');
  if(result.result==='expired'){enrollment=null;await (await registration.pushManager.getSubscription())?.unsubscribe();}
+});
+$('local-test').onclick=()=>run(async()=>{
+ if(!status?.authorized||!registration?.active||Notification.permission!=='granted')throw Error('Connect the device and allow notifications first.');
+ try{
+  await registration.showNotification('Push Studio · local test',{body:'Local notification test; no push provider involved.',icon:'/icon-192.png',tag:'push-local-test',renotify:true,data:{path:'/'}});
+  const visible=await registration.getNotifications({tag:'push-local-test'}).catch(()=>[]);
+  $('local-receipt').textContent='Display request succeeded'+(visible.length?'; browser reports a notification is present':'')+'. Check your OS notification center.';
+ }catch{$('local-receipt').textContent='Browser rejected the display request.';}
 });
 $('simulate').onclick=()=>run(async()=>{$('latest').textContent='Simulated delivery · '+new Date().toLocaleTimeString();notify('Example result only. No push provider contacted and no device notification sent.');});
 run(load);
