@@ -17,6 +17,12 @@ The Site must use trusted Sites ingress, which supplies authenticated identity h
 3. Explicit test POST sends only the proof and current browser subscription fingerprint, not an arbitrary payload/destination. Owner authentication, same-origin and custom-header checks, proof expiry and fingerprint checks, strict endpoint allowlist, encryption and VAPID signing. Provider acceptance is not proof of OS display. No retry.
 4. Remove enrollment clears proof and unsubscribes browser. Reload clears tab proof. A stolen proof could still be used by the same authenticated owner before expiration; immediate server revocation/replay fencing would require durable storage. Owner-only testing and short proof life constrain risk.
 
+## Diagnose delivery
+
+**Tab enrollment** matches the local browser subscription fingerprint (endpoint and encryption keys) to the current tab's sealed proof before sending. This is not an account device registry and has no server persistence. A changed or missing subscription requires explicit reconnection.
+
+**Test local notification** only calls the browser display API. **Send test notification** sends one generic encrypted Web Push through the provider. **Check browser receipt** reads the latest volatile receipt from the current controlled service worker; it is not uploaded or persisted and can disappear on worker restart. Repeated valid pushes get separate generic local notification tags, while existing notification tags remain compatible. **Simulation** only updates its own in-page result. Neither provider acceptance nor a successful display request proves that an OS notification appeared.
+
 ## Limits
 No DB, user storage, push endpoint logs, background sends, or provider analytics. Per-isolate rate limit (one/minute and five/day) is best-effort and resets on isolate replacement/scaling. It is not a durable quota. Public visitors cannot send actual notifications. Use this owner-only demo as an example, not a public notification relay. Browser permission remains after unsubscribe; revoke in browser settings. iOS/iPadOS requires the installed Home Screen PWA for Web Push; physical device and live provider delivery are not tested here.
 

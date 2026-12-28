@@ -41,3 +41,36 @@ export function serializeBrowserSubscription(sub){
  return {endpoint,expirationTime,keys:{p256dh:key('p256dh',65),auth:key('auth',16)}}
 }
 
+
+/** Exact tab-held enrollment match; not a server-side account/device registry. */
+export async function subscriptionFingerprint(sub){
+ const x=serializeBrowserSubscription(sub);
+ const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([x.endpoint,x.keys.p256dh,x.keys.auth]))));
+ return encode(digest);
+}
+export const receiptStates=Object.freeze({
+ received:'Push arrived at the browser.',
+ 'display-requested':'Push arrived; browser accepted notification request.',
+ 'display-failed':'Push arrived, but the notification request failed.',
+ 'invalid-payload':'Push arrived with an invalid demo payload.'
+});
+export function validPushReceipt(value){
+ return !!value&&typeof value==='object'&&Object.keys(value).length===3&&value.type==='push-studio-receipt'&&
+  Object.hasOwn(receiptStates,value.state)&&Number.isSafeInteger(value.at)&&value.at>=0&&value.at<=Date.now()+1000;
+}
+/** Re-read the current worker's volatile receipt. A restart can lose it. */
+export async function readPushReceipt(reg,controller){
+ if(!controller||controller!==reg?.active||typeof MessageChannel==='undefined')return {available:false,receipt:null};
+ const channel=new MessageChannel();let timer;
+ try{
+  const result=await new Promise((resolve,reject)=>{
+   timer=setTimeout(()=>reject(Error('Receipt unavailable')),1500);
+   channel.port1.onmessage=e=>resolve(e.data);
+   controller.postMessage({type:'push-studio-receipt-request'},[channel.port2]);
+  });
+  if(!result||Object.keys(result).length!==2||result.type!=='push-studio-receipt-request'||result.receipt!==null&&!validPushReceipt(result.receipt))
+   return {available:false,receipt:null};
+  return {available:true,receipt:result.receipt};
+ }catch{return {available:false,receipt:null};}
+ finally{clearTimeout(timer);channel.port1.close();channel.port2.close();}
+}
