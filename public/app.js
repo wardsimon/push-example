@@ -1,11 +1,15 @@
-import {decodePublicKey,matchingApplicationKey,serializeBrowserSubscription} from "./push-browser.js";
+import {decodePublicKey,matchingApplicationKey,serializeBrowserSubscription,subscriptionFingerprint,receiptStates,validPushReceipt,readPushReceipt} from "./push-browser.js";
 const $=id=>document.getElementById(id);
 let status=null,registration=null,busy=false,enrollment=null,workerIssue=false;
-const receiptStates={received:'Push arrived at the browser.', 'display-requested':'Push arrived; notification display request succeeded.', 'display-failed':'Push arrived, but the notification display request failed.', 'invalid-payload':'Push arrived, but its payload was not valid for this demo.'};
+let lastReceiptAt=0;
+function renderReceipt(data){
+ if(!validPushReceipt(data)||data.at<lastReceiptAt)return;
+ lastReceiptAt=data.at;$('receipt').textContent=receiptStates[data.state]+' · '+new Date(data.at).toLocaleTimeString();
+}
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',event=>{
  const data=event.data;
- if(event.source!==registration?.active||data?.type!=='push-studio-receipt'||!Object.hasOwn(receiptStates,data.state)||!Number.isFinite(data.at))return;
- $('receipt').textContent=receiptStates[data.state]+' · '+new Date(data.at).toLocaleTimeString();
+ if(event.source!==registration?.active||event.source!==navigator.serviceWorker.controller)return;
+ renderReceipt(data);
 });
 const supported=()=>isSecureContext&&"serviceWorker" in navigator&&"Notification" in window&&"PushManager" in window;
 const notify=message=>{$('feedback').textContent=message};
@@ -13,21 +17,20 @@ async function api(path,data){
  const response=await fetch("/api/"+path,{cache:"no-store",credentials:"same-origin",...(data?{method:"POST",headers:{"Content-Type":"application/json","X-Push-Action":"test-pwa"},body:JSON.stringify(data)}:{})});
  const result=await response.json();if(!response.ok){if(response.status===403||response.status===409)enrollment=null;if(status&&result.nextTestAt)status.nextTestAt=result.nextTestAt;throw Error(result.error||"Request failed.");}return result;
 }
-async function deviceId(sub){
- const raw=serializeBrowserSubscription(sub);const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([raw.endpoint,raw.keys.p256dh,raw.keys.auth]))));
- return btoa(String.fromCharCode(...digest)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
-}
-async function connected(){
- if(!registration||!enrollment||Date.now()>=enrollment.expires||!status?.publicKey)return false;
+async function enrollmentMatch(){
+ if(!registration||!enrollment||Date.now()>=enrollment.expires||!status?.publicKey)return 'none';
  const sub=await registration.pushManager.getSubscription();
- return !!sub&&matchingApplicationKey(sub.options.applicationServerKey,decodePublicKey(status.publicKey))&&await deviceId(sub)===enrollment.deviceId;
+ if(!sub)return 'missing';
+ if(sub.options?.applicationServerKey!=null&&!matchingApplicationKey(sub.options.applicationServerKey,decodePublicKey(status.publicKey)))return 'different';
+ return await subscriptionFingerprint(sub)===enrollment.deviceId?'matched':'different';
 }
+async function connected(){return await enrollmentMatch()==='matched';}
 async function paint(){
- const permission=supported()?Notification.permission:'Unsupported';const local=await connected().catch(()=>false);
+ const permission=supported()?Notification.permission:'Unsupported';const match=await enrollmentMatch().catch(()=>'unavailable'),local=match==='matched';
  if(enrollment&&Date.now()>=enrollment.expires)enrollment=null;
  $('server').textContent=status?.authorized?(status.configured?"Configured":"Not configured"):"Owner sign-in required";
  $('permission').textContent=permission==='granted'?'Allowed':permission==='denied'?'Blocked':permission==='default'?'Not requested':permission;
- $('enrollment').textContent=local?'Connected':workerIssue?'Worker unavailable':'Not enrolled';
+ $('enrollment').textContent=local?'Matches this browser':match==='different'?'Different subscription':match==='missing'?'Subscription missing':match==='unavailable'||workerIssue?'Check unavailable':'Not enrolled';
  $('status-title').textContent=local?'Ready to send':status?.authorized?'Notification setup':'Explore the demonstration';
  $('status-detail').textContent=!status?.authorized?'Simulation is public. Real Web Push is restricted to the demo owner.':!status?.configured?'Configure fresh server keys to enable testing.':!supported()?'Web Push is unavailable in this browser. You can still simulate.':workerIssue?'Service worker could not start. Simulation remains available.':permission==='denied'?'Notifications are blocked. Change permission in browser settings.':local?'Enrollment expires at '+new Date(enrollment?.expires??0).toLocaleTimeString()+'.':'Connect this browser to send a real test.';
  $('dot').classList.toggle('ready',local);
@@ -37,7 +40,7 @@ async function paint(){
  $('unsubscribe').disabled=busy||(!enrollment&&!hasSubscription);
  $('send').disabled=busy||!local||!status?.configured||status.nextTestAt>Date.now();
  $('send').textContent=status?.nextTestAt>Date.now()?'Test available after '+new Date(status.nextTestAt).toLocaleTimeString():'Send test notification';
- $('local-test').disabled=busy||!registration?.active||!status?.authorized||permission!=='granted';$('simulate').disabled=busy;$('refresh').disabled=busy;
+ $('local-test').disabled=busy||!registration?.active||!status?.authorized||permission!=='granted';$('check-receipt').disabled=busy||!registration?.active||!status?.authorized;$('simulate').disabled=busy;$('refresh').disabled=busy;
 }
 async function load(){
  const oldKey=status?.publicKey;
@@ -47,12 +50,12 @@ async function load(){
   try{await navigator.serviceWorker.register('/sw.js',{scope:'/',updateViaCache:'none'});registration=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Service worker did not activate.')),5000))]);workerIssue=false;}catch{workerIssue=true;}
  }
 }
-async function run(fn){if(busy)return;busy=true;for(const id of ['refresh','subscribe','unsubscribe','send','local-test','simulate'])$(id).disabled=true;notify('');try{await fn();}catch(e){notify(e.message||'Could not complete this action.');}finally{busy=false;await paint();}}
+async function run(fn){if(busy)return;busy=true;for(const id of ['refresh','subscribe','unsubscribe','send','local-test','check-receipt','simulate'])$(id).disabled=true;notify('');try{await fn();}catch(e){notify(e.message||'Could not complete this action.');}finally{busy=false;await paint();}}
 $('refresh').onclick=()=>run(load);
 $('subscribe').onclick=()=>run(async()=>{
  if(await Notification.requestPermission()!=='granted')throw Error('Notifications were not allowed.');
  const key=decodePublicKey(status.publicKey);let sub=await registration.pushManager.getSubscription();
- if(sub&&!matchingApplicationKey(sub.options.applicationServerKey,key)){await sub.unsubscribe();sub=null;}
+ if(sub&&sub.options?.applicationServerKey!=null&&!matchingApplicationKey(sub.options.applicationServerKey,key))throw Error('Remove the old browser subscription before connecting again.');
  sub??=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
  enrollment=await api("enroll",{subscription:serializeBrowserSubscription(sub)});notify('Device connected. Enrollment is valid for up to 15 minutes.');
 });
@@ -72,11 +75,18 @@ $('send').onclick=()=>run(async()=>{
 $('local-test').onclick=()=>run(async()=>{
  if(!status?.authorized||!registration?.active||Notification.permission!=='granted')throw Error('Connect the device and allow notifications first.');
  try{
-  await registration.showNotification('Push Studio · local test',{body:'Local notification test; no push provider involved.',icon:'/icon-192.png',tag:'push-local-test',renotify:true,data:{path:'/'}});
-  const visible=await registration.getNotifications({tag:'push-local-test'}).catch(()=>[]);
+  await registration.showNotification('Push Studio · local test',{body:'Local notification test; no push provider involved.',icon:'/icon-192.png',tag:'push-local-test',renotify:true});
+  const visible=typeof registration.getNotifications==='function'?await registration.getNotifications({tag:'push-local-test'}).catch(()=>[]):[];
   $('local-receipt').textContent='Display request succeeded'+(visible.length?'; browser reports a notification is present':'')+'. Check your OS notification center.';
  }catch{$('local-receipt').textContent='Browser rejected the display request.';}
 });
-$('simulate').onclick=()=>run(async()=>{$('latest').textContent='Simulated delivery · '+new Date().toLocaleTimeString();notify('Example result only. No push provider contacted and no device notification sent.');});
+$('check-receipt').onclick=()=>run(async()=>{
+ if(!status?.authorized||!registration?.active)return;
+ const r=await readPushReceipt(registration,navigator.serviceWorker.controller);
+ if(r.receipt)renderReceipt(r.receipt);
+ else if(!lastReceiptAt)$('receipt').textContent=r.available?'No receipt in the current worker. A restart may clear it.':'Browser receipt unavailable. Reopen this app and try again.';
+ else notify(r.available?'Worker has no newer receipt; the earlier page result is retained.':'Current worker unavailable; the earlier page result is retained.');
+});
+$('simulate').onclick=()=>run(async()=>{$('simulation-receipt').textContent='Simulation only · '+new Date().toLocaleTimeString();notify('Simulation finished. No remote request.');});
 run(load);
 setInterval(()=>{if(!busy)void paint()},1000);
